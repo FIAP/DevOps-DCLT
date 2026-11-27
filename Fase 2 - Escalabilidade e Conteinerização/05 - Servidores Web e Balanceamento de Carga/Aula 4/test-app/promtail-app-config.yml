@@ -1,0 +1,151 @@
+# =============================================================================
+# PROMTAIL CONFIGURATION - TEST APPLICATION INSTANCE
+# =============================================================================
+# Configuração do Promtail para coleta de logs da aplicação de teste
+# Aula 04 - PosTech DevOps e Arquitetura Cloud - Monitoramento OpenSource
+# Foco: Coleta de logs da aplicação de teste e Nginx
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# CONFIGURAÇÕES DO SERVIDOR
+# -----------------------------------------------------------------------------
+server:
+  http_listen_port: 9080                    # Porta HTTP para métricas e healthcheck
+  grpc_listen_port: 0                       # Porta gRPC (0 = desabilitado)
+  log_level: info                           # Nível de log (debug, info, warn, error)
+
+# -----------------------------------------------------------------------------
+# CONFIGURAÇÕES DE POSIÇÕES (Controle de leitura de arquivos)
+# -----------------------------------------------------------------------------
+positions:
+  filename: /tmp/positions/positions.yaml   # Arquivo para salvar posições de leitura
+  sync_period: 10s                          # Intervalo de sincronização das posições
+  ignore_invalid_yaml: false                # Ignora YAML inválido no arquivo de posições
+
+# -----------------------------------------------------------------------------
+# CONFIGURAÇÕES DO CLIENTE LOKI
+# -----------------------------------------------------------------------------
+clients:
+  - url: http://LOKI_SERVER_IP:3100/loki/api/v1/push  # URL da API do Loki para envio de logs
+    tenant_id: ""                           # ID do tenant (vazio para single-tenant)
+    
+    # Configurações de batching (agrupamento de logs)
+    batchwait: 1s                           # Tempo de espera antes de enviar batch
+    batchsize: 1048576                      # Tamanho máximo do batch (1MB)
+    
+    # Configurações de retry (tentativas de reenvio)
+    backoff_config:
+      min_period: 500ms                     # Período mínimo entre tentativas
+      max_period: 5m                        # Período máximo entre tentativas
+      max_retries: 10                       # Número máximo de tentativas
+    
+    # Configurações de timeout
+    timeout: 10s                            # Timeout para requisições HTTP
+
+# -----------------------------------------------------------------------------
+# CONFIGURAÇÕES DE COLETA DE LOGS (SCRAPE CONFIGS)
+# -----------------------------------------------------------------------------
+scrape_configs:
+  
+  # ---------------------------------------------------------------------------
+  # JOB 1: LOGS DA APLICAÇÃO DE TESTE
+  # ---------------------------------------------------------------------------
+  - job_name: test-app
+    
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: test-app
+          host: test-app-server
+          service: flask-app
+          __path__: /app/logs/*.log
+    
+    pipeline_stages:
+      - match:
+          selector: '{filename=~".*/test-app.log"}'
+          stages:
+            - regex:
+                expression: '^(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) - (?P<logger>\S+) - (?P<level>\S+) - (?P<message>.*)'
+            - labels:
+                level: level
+                logger: logger
+            - timestamp:
+                source: timestamp
+                format: '2006-01-02 15:04:05,000'
+      - match:
+          selector: '{filename=~".*/generator.log"}'
+          stages:
+            - regex:
+                expression: '^(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) - (?P<logger>\S+) - (?P<level>\S+) - (?P<message>.*)'
+            - labels:
+                level: level
+                logger: logger
+            - timestamp:
+                source: timestamp
+                format: '2006-01-02 15:04:05'
+
+  # ---------------------------------------------------------------------------
+  # JOB 2: LOGS DE ACESSO DO NGINX
+  # ---------------------------------------------------------------------------
+  - job_name: nginx-access
+    
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: nginx-access
+          host: test-app-server
+          service: nginx
+          log_type: access
+          __path__: /var/log/nginx/access*.log
+    
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<remote_addr>\S+) - \S+ \[(?P<time_local>[^\]]+)\] "(?P<request>[^"]*)" (?P<status>\d+) (?P<body_bytes_sent>\d+)'
+      - labels:
+          status_code: status
+      - timestamp:
+          source: time_local
+          format: "02/Jan/2006:15:04:05 -0700"
+
+  # ---------------------------------------------------------------------------
+  # JOB 3: LOGS DE ERRO DO NGINX
+  # ---------------------------------------------------------------------------
+  - job_name: nginx-error
+    
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: nginx-error
+          host: test-app-server
+          service: nginx
+          log_type: error
+          __path__: /var/log/nginx/error.log
+    
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<timestamp>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?P<level>\w+)\]'
+      - labels:
+          level: level
+      - timestamp:
+          source: timestamp
+          format: '2006/01/02 15:04:05'
+
+# =============================================================================
+# INTEGRAÇÃO COM LOKI - INSTÂNCIA 2:
+# =============================================================================
+# 1. Este Promtail coleta logs de múltiplas fontes na instância de aplicação
+# 2. Logs são enviados para Loki na Instância 1
+# 3. Labels organizados por job, service, level, etc.
+# 4. Pipelines específicos para cada tipo de log
+#
+# CONSULTAS LOGQL RESULTANTES:
+# - {job="test-app"}: Logs da aplicação Flask
+# - {job="nginx-access"}: Logs de acesso do Nginx
+# - {job="nginx-error"}: Logs de erro do Nginx
+# - {job="log-generator"}: Logs do gerador adicional
+# - {level="error"}: Todos os logs de erro
+# - {service="nginx"}: Todos os logs do Nginx
+# =============================================================================
