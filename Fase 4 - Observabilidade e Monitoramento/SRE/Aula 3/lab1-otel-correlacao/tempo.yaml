@@ -1,0 +1,19 @@
+auth_enabled: false
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 4318
+  http_listen_address: 0.0.0.0
+  grpc_listen_address: 0.0.0.0
+storage:
+  trace:
+    backend: local
+    local:
+      # Diretório só para blocos de traces; WAL em path separado para evitar
+      # que o poller interprete a pasta "wal" como tenant (erro "invalid UUID length").
+      path: /tmp/tempo/blocks
+    wal:
+      path: /tmp/tempo/wal
+
+metrics_generator:
+  storage:
+    path: /tmp/tempo/metrics
