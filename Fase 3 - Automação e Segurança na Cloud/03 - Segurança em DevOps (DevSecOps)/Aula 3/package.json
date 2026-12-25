@@ -16,7 +16,7 @@
     "lodash": "4.17.20",
     "minimist": "1.2.5",
     "node-fetch": "2.6.1",
-    "axios": "0.21.1"
+    "axios": "0.36.0"
   },
   "_vulnerabilities": {
     "lodash@4.17.20": "CVE-2021-23337 - Command Injection",
